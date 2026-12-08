@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Prepreg Draping Simulator</title>
+<style>
+body{margin:0;font-family:-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;display:flex;height:100vh;background:#f4f4f2;color:#222}
+#panel{width:330px;overflow-y:auto;padding:12px 14px;box-sizing:border-box;background:#fff;border-right:1px solid #ddd;font-size:13px}
+#view{flex:1;position:relative}
+h1{font-size:16px;margin:0 0 8px}
+h2{font-size:13px;margin:14px 0 6px;border-bottom:1px solid #eee;padding-bottom:3px}
+label{display:flex;justify-content:space-between;align-items:center;margin:4px 0;gap:6px}
+input[type=number]{width:80px}
+input[type=range]{width:120px}
+.hyp{font-size:10px;color:#a05a00;background:#fff3e0;border-radius:3px;padding:0 4px;margin-left:4px}
+.src{font-size:11px;color:#666;line-height:1.4}
+button{margin:3px 3px 3px 0;padding:6px 10px;font-size:13px}
+#stats{font-size:12px;line-height:1.6;background:#fafafa;border:1px solid #eee;padding:6px;border-radius:4px}
+#legend{position:absolute;right:12px;bottom:12px;background:#fffd;padding:6px 8px;font-size:12px;border-radius:4px}
+#bar{width:200px;height:10px}
+#status{position:absolute;left:12px;top:10px;font-size:13px;background:#fffd;padding:4px 8px;border-radius:4px}
+.langbox{display:flex;align-items:center;gap:6px;font-size:12px}.langlbl{color:#d35400;font-weight:700}.langsel{color:#d35400;font-weight:700;border:1.5px solid #d35400;border-radius:4px;background:#fff7f0}
+</style></head><body>
+<div id="panel">
+<div class="langbox" style="justify-content:flex-end;margin-bottom:6px"><span class="langlbl">🌐 언어 / Language</span> <select id="lang" class="langsel"><option value="ko">한국어 (Korean)</option><option value="en">English (영어)</option></select></div>
+<h1 data-i18n="h1">① Prepreg Draping Simulator</h1>
+<label><span data-i18n="mold">Mold</span> <select id="mold"></select></label>
+<div class="src" id="moldinfo"></div>
+
+<h2 data-i18n="sheet">Sheet</h2>
+<label><span data-i18n="shape">Sheet shape</span> <select id="shape"><option value="pattern" data-i18n="shapePattern">Flat pattern (simulator ②)</option><option value="rect" data-i18n="shapeRect">Rectangle</option></select></label>
+<label><span data-i18n="patK">Pattern: number of cuts</span> <select id="patK"></select></label>
+<div class="src" id="patinfo"></div>
+<label><span data-i18n="size">Size U × V (mm)</span> <span><input id="sizeU" type="number" value="500" step="5"> × <input id="sizeV" type="number" value="500" step="5"></span></label>
+<label><span data-i18n="centre">Sheet centre X, Y (mm)</span> <span><input id="cx" type="number" value="0" step="5"> , <input id="cy" type="number" value="0" step="5"></span></label>
+<label><span data-i18n="angle">Fiber orientation (°)</span> <input id="angle" type="number" value="0" step="15"></label>
+<label><span data-i18n="spacing">Grid spacing (mm)</span> <select id="spacing"><option>2</option><option>5</option><option selected>10</option><option>20</option></select></label>
+
+<h2><span data-i18n="material">Material</span> <span class="hyp" data-i18n="materialRef">Reference: literature values for commercial twill prepreg</span></h2>
+<label><span data-i18n="gsm">Areal density (g/m²)</span> <input id="gsm" type="number" value="645"></label>
+<label><span data-i18n="thick">Ply thickness (mm)</span> <input id="thick" type="number" value="0.4" step="0.05"></label>
+<label><span data-i18n="lock">Max (locking) shear angle (°)</span> <input id="lock" type="number" value="65"></label>
+<label><span data-i18n="bend">Bending stiffness D (N·mm)</span> <span><input id="bendR" type="range" min="-3" max="2" step="0.1" value="0"> <b id="bendV">1.00</b></span></label>
+<label><span><span data-i18n="gt">Shear stiffness Gt (N/mm)</span><span class="hyp" data-i18n="hyp">hypothesis</span></span><input id="gt" type="number" value="0.05" step="0.01"></label>
+<label><span><span data-i18n="mu">Mold friction coefficient μ</span><span class="hyp" data-i18n="hyp">hypothesis</span></span><input id="mu" type="number" value="0.3" step="0.05"></label>
+<div class="src" data-i18n="materialNote"></div>
+
+<h2><span data-i18n="process">Process: hand layup</span> <span class="hyp" data-i18n="hyp">hypothesis</span></h2>
+<label><span data-i18n="startMode">Press start</span> <select id="startMode"><option value="deepest" selected data-i18n="startDeepest">Deepest point first</option><option value="centre" data-i18n="startCentre">Sheet centre</option></select></label>
+<div class="src" id="startinfo"></div>
+<label><span data-i18n="press">Hand pressure (kPa)</span> <input id="press" type="number" value="10" step="1"></label>
+<label><span data-i18n="front">Pressed-area growth speed (mm/s)</span> <input id="front" type="number" value="150" step="10"></label>
+<div class="src" data-i18n="processNote"></div>
+
+<h2 data-i18n="run">Run</h2>
+<button id="start" data-i18n="start">▶ Start</button><button id="pause" data-i18n="pause">❚❚ Pause</button><button id="reset" data-i18n="reset">↺ Reset</button><button id="save" data-i18n="save">Save result JSON</button>
+<label><span data-i18n="color">Color</span> <select id="color"><option value="shear" data-i18n="colShear">Shear angle</option><option value="gap" data-i18n="colGap">Gap to mold (mm)</option><option value="strain" data-i18n="colStrain">Fiber strain</option><option value="none" data-i18n="colNone">Plain carbon</option></select></label>
+<label><span data-i18n="regions">Mold region colors (Phase 1)</span> <input id="regions" type="checkbox"></label>
+<label><span data-i18n="fibers">Fiber direction lines</span> <input id="fibers" type="checkbox" checked></label>
+<div id="stats">-</div>
+<div class="src" style="margin-top:8px" data-i18n="disclaimer"></div>
+</div>
+<div id="view"><div id="status" data-i18n="loadingMold">Loading mold…</div><div id="legend"><div id="legtitle"></div><canvas id="bar" width="200" height="10"></canvas><div style="display:flex;justify-content:space-between"><span id="lmin"></span><span id="lmax"></span></div></div></div>
+<script type="module" src="app.js"></script>
+</body></html>

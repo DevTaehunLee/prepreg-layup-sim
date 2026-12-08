@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Mold Flat Pattern · Cut Line Prediction Simulator</title>
+<style>
+body{margin:0;font-family:-apple-system,"Apple SD Gothic Neo",sans-serif;background:#f4f4f2;color:#222}
+header{padding:10px 16px;background:#1d2733;color:#fff;display:flex;gap:18px;align-items:center;flex-wrap:wrap}
+header h1{font-size:16px;margin:0;font-weight:600}
+header label{font-size:13px;display:flex;gap:6px;align-items:center}
+select,input{font-size:13px}
+.badge{background:#c0392b;color:#fff;border-radius:4px;padding:2px 6px;font-size:11px}
+main{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:8px;height:calc(100vh - 230px)}
+.panel{background:#fff;border-radius:6px;position:relative;overflow:hidden}
+.panel h2{position:absolute;margin:0;top:6px;left:10px;font-size:13px;font-weight:600;z-index:2;background:#fffc;padding:2px 6px;border-radius:4px}
+#view3d,#view2d{width:100%;height:100%;display:block}
+#bottom{display:grid;grid-template-columns:340px 1fr;gap:8px;padding:0 8px 8px}
+.box{background:#fff;border-radius:6px;padding:8px 10px;font-size:12px;max-height:200px;overflow:auto}
+table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #eee;padding:2px 5px;text-align:right}th{background:#fafafa}td:first-child,th:first-child{text-align:left}
+.legend{position:absolute;bottom:8px;left:10px;font-size:11px;background:#fffd;padding:4px 6px;border-radius:4px;z-index:2}
+.bar{width:180px;height:10px;background:linear-gradient(90deg,#2166ac,#f7f7f7,#b2182b)}
+button{font-size:12px}
+.dart{color:#c0392b;font-weight:600}.slit{color:#8e44ad;font-weight:600}
+.langlbl{color:#ffb74d;font-weight:700}.langsel{color:#d35400;font-weight:700;border:1.5px solid #ffb74d;border-radius:4px;background:#fff7f0}
+</style></head><body>
+<header>
+ <h1 data-i18n="h1">Mold Flat Pattern · Cut Line Prediction</h1>
+ <label><span class="langlbl">🌐 언어 / Language</span> <select id="lang" class="langsel"><option value="ko">한국어 (Korean)</option><option value="en">English (영어)</option></select></label>
+ <label><span data-i18n="mold">Mold</span> <select id="mold"></select></label>
+ <label><span data-i18n="method">Method</span> <select id="method"><option value="arap" data-i18n="mArap">Current (ARAP flattening)</option><option value="gnn" data-i18n="mGnn">GNN prediction (demo)</option></select></label>
+ <label><span data-i18n="ncut">Number of cuts</span> <input id="ncut" type="range" min="0" max="0" value="0"><b id="ncutv">0</b></label>
+ <label><span data-i18n="thr">Allowed strain</span> <input id="thr" type="range" min="1" max="30" value="5"><b id="thrv">5%</b><span class="badge" data-i18n="provisional">Provisional · to be set from material data</span></label>
+ <label><input id="fiber" type="checkbox" checked> <span data-i18n="fiber">Fiber direction (0/90°) grid</span></label>
+ <label><span data-i18n="sheet">Sheet W × H (mm)</span> <input id="sheetW" type="number" value="500" step="5" style="width:60px"> × <input id="sheetH" type="number" value="500" step="5" style="width:60px"></label>
+ <button id="svg" data-i18n="svg">Save flat pattern SVG</button>
+ <span class="badge" style="background:#7f8c8d" data-i18n="cutRules">Cut rules = hypothesis (not yet expert-validated)</span>
+</header>
+<main>
+ <div class="panel"><h2 data-i18n="h3d">3D mold layup surface · color = flattening strain</h2><canvas id="view3d"></canvas>
+  <div class="legend"><div class="bar"></div><span data-i18n-html="leg3d"></span></div></div>
+ <div class="panel"><h2 data-i18n="h2d">2D flat pattern (cutting pattern)</h2><canvas id="view2d"></canvas>
+  <div class="legend" data-i18n="leg2d"></div></div>
+</main>
+<div id="bottom">
+ <div class="box" id="stats"></div>
+ <div class="box" id="cuts"></div>
+</div>
+<script src="vendor/three_src.js"></script>
+<script type="module">
+const threeURL=URL.createObjectURL(new Blob([window.__THREE_SRC],{type:'text/javascript'}));
+const THREE=await import(threeURL);
+const orbitURL=URL.createObjectURL(new Blob([window.__ORBIT_SRC.replace("'./three.module.min.js'","'"+threeURL+"'")],{type:'text/javascript'}));
+const {OrbitControls}=await import(orbitURL);
+function loadScript(src){return new Promise((ok,err)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>err(new Error(src+' failed to load'));document.head.appendChild(s)})}
+const I18N={
+ en:{title:'Mold Flat Pattern · Cut Line Prediction Simulator',h1:'Mold Flat Pattern · Cut Line Prediction',lang:'Language',mold:'Mold',method:'Method',mArap:'Current (ARAP flattening)',mGnn:'GNN prediction (demo)',ncut:'Number of cuts',thr:'Allowed strain',provisional:'Provisional · to be set from material data',fiber:'Fiber direction (0/90°) grid',sheet:'Sheet W × H (mm)',svg:'Save flat pattern SVG',cutRules:'Cut rules = hypothesis (not yet expert-validated)',h3d:'3D mold layup surface · color = flattening strain',
+  leg3d:'Blue: needs stretching (gap risk) · White: 0 · Red: excess material (wrinkle risk)<br>Red lines: cut lines · Yellow lines: fold lines (sharp edges)',h2d:'2D flat pattern (cutting pattern)',leg2d:'Red line = dart (V-notch: wedge removed) · Purple line = slit · Yellow dashed = fold line · Gray grid = 0/90° fibers (assumed)',
+  names:{square:'Square',triangle:'Triangle',hexagon:'Hexagon',octagon:'Octagon',circle:'Circle',spline_tri:'Spline triangle'},grpExample:'Example molds (pocket)',grpPLA:'Real molds: PLA series',grpComplex:'Real molds: complex (Ti/STS) series',
+  outline:'Pattern outline {w} × {h} mm · sheet {sw} × {sh} mm: {fit}',fits:'fits',tooSmall:'too small',
+  moldLine:'mold {size} mm · depth range {d} mm',region:'Layup region: {r}',regionRect:'plan-view rectangle {w} × {h} mm at ({x}, {y})',regionAll:'whole top surface',bridged:' · holes/recesses narrower than {w} mm bridged',regionBadge:'set at precompute (export --region)',
+  area:'Layup surface area {a} dm² · mesh spacing {e} mm',metric:'Metric ({n} cuts)',value:'Value',maxS:'Max |strain|',p95:'95th pct |strain|',meanS:'Area-weighted mean |strain|',excess:'Max excess material (wrinkle)',stretch:'Max stretch needed (gap)',angleD:'Max angle distortion',flipped:'Flipped faces',
+  rec:'<b>Recommended cuts</b> (95th pct strain ≤ {thr}%): {v}',recNo:'not reached within computed range ({n} cuts)',
+  cutList:'<b>Cut list</b> (hypothesis rules hyp_double/hyp_high · ordered by largest distortion first)',cType:'Type',cLen:'Length',cOpen:'Opening (2D)',cWedge:'Wedge area',cStart:'Start (x,y,z mm)',cEnd:'End',cTip:'Start strain (before cut)',dart:'Dart (V-notch)',slit:'Slit',noCuts:'Raise the number-of-cuts slider to add cuts, largest distortion first.',
+  gnn:'<b>GNN prediction (hypothesis, demo)</b>: SGC linear graph network, trained on the other 5 molds only ({train}), predicts the uncut (0 cuts) strain field from surface geometry. Layout = ARAP pattern; only the colors are predicted. Angle distortion not predicted.<br>Error vs ARAP: area-weighted MAE <b>{mae}%p</b> · correlation <b>{corr}</b> · ARAP p95 {a}% vs GNN p95 {g}%',
+  gnnNone:'GNN demo is available only for the 6 example molds.',loading:'Loading…',
+  bad:'⚠ Flattening failed numerically for this mold ({f} flipped faces, max strain {m}×). The pattern and cut results are NOT reliable.'},
+ ko:{title:'몰드 전개도 · 절개선 예측 시뮬레이터',h1:'몰드 전개도 · 절개선 예측',lang:'언어',mold:'몰드',method:'방법',mArap:'현재 (ARAP 전개)',mGnn:'GNN 예측 (데모)',ncut:'절개선 수',thr:'허용 변형률',provisional:'임시값 · 소재 데이터로 확정 필요',fiber:'섬유 방향(0/90°) 격자',sheet:'시트 W × H (mm)',svg:'전개도 SVG 저장',cutRules:'절개 규칙 = 가설 (전문가 검증 전)',h3d:'3D 몰드 적층면 · 색 = 전개 변형률',
+  leg3d:'파랑: 늘려야 함(틈 위험) · 흰색: 0 · 빨강: 남는 재료(주름 위험)<br>빨간 선: 절개선 · 노란 선: 접힘선(날카로운 테두리)',h2d:'2D 전개도 (재단 패턴)',leg2d:'빨간 선 = 다트(V 노치: 쐐기 제거) · 보라 선 = 슬릿 · 노란 점선 = 접힘선 · 회색 격자 = 0/90° 섬유(가정)',
+  names:{square:'사각형',triangle:'삼각형',hexagon:'육각형',octagon:'팔각형',circle:'원형',spline_tri:'스플라인 삼각형'},grpExample:'예시 몰드 (포켓)',grpPLA:'실제 몰드: PLA 시리즈',grpComplex:'실제 몰드: complex (Ti/STS) 시리즈',
+  outline:'전개도 외곽 {w} × {h} mm · 시트 {sw} × {sh} mm: {fit}',fits:'들어감',tooSmall:'시트가 작음',
+  moldLine:'몰드 {size} mm · 깊이 범위 {d} mm',region:'적층 범위: {r}',regionRect:'평면 사각형 {w} × {h} mm, 중심 ({x}, {y})',regionAll:'윗면 전체',bridged:' · 폭 {w} mm보다 좁은 구멍/홈은 시트가 덮고 지나감',regionBadge:'사전계산 시 설정 (export --region)',
+  area:'적층면 면적 {a} dm² · 메시 간격 {e} mm',metric:'지표 (절개 {n}개)',value:'값',maxS:'최대 |변형률|',p95:'95% |변형률|',meanS:'면적가중 평균 |변형률|',excess:'최대 남는 재료(주름)',stretch:'최대 늘림 필요(틈)',angleD:'최대 각도 왜곡',flipped:'뒤집힌 면',
+  rec:'<b>추천 절개 수</b> (95% 변형률 ≤ {thr}%): {v}',recNo:'계산 범위({n}개) 안에서 미달성',
+  cutList:'<b>절개선 목록</b> (가설 규칙 hyp_double/hyp_high · 순서 = 왜곡이 큰 곳부터)',cType:'종류',cLen:'길이',cOpen:'벌어짐(2D)',cWedge:'쐐기 면적',cStart:'시작점 (x,y,z mm)',cEnd:'끝점',cTip:'시작점 변형률(절개 전)',dart:'다트(V 노치)',slit:'슬릿',noCuts:'절개선 수 슬라이더를 올리면 왜곡이 큰 곳부터 절개선이 추가됩니다.',
+  gnn:'<b>GNN 예측 (가설, 데모)</b>: SGC 선형 그래프 신경망을 나머지 5개 몰드({train})로만 학습해, 형상만 보고 절개 전(0개) 변형률 분포를 예측합니다. 배치는 ARAP 전개도이고 색만 예측값입니다. 각도 왜곡은 예측하지 않습니다.<br>ARAP 대비 오차: 면적가중 평균 오차 <b>{mae}%p</b> · 상관계수 <b>{corr}</b> · ARAP p95 {a}% vs GNN p95 {g}%',
+  gnnNone:'GNN 데모는 예시 몰드 6개에서만 볼 수 있습니다.',loading:'불러오는 중…',
+  bad:'⚠ 이 몰드는 전개 계산이 수치적으로 실패했습니다 (뒤집힌 면 {f}개, 최대 변형률 {m}배). 전개도와 절개 결과를 믿을 수 없습니다.'}};
+const _q=new URLSearchParams(location.search).get('lang');
+let LANG=(_q&&I18N[_q])?_q:(localStorage.getItem('prepreg-lang')||(navigator.language||'en').slice(0,2));if(!I18N[LANG])LANG='en';
+const t=(k,v={})=>String((I18N[LANG][k]??I18N.en[k]??k)).replace(/\{(\w+)\}/g,(_,x)=>x in v?v[x]:'{'+x+'}');
+const NAMES=new Proxy({},{get:(_,k)=>I18N[LANG].names[k],has:(_,k)=>k in I18N.en.names});
+const $=id=>document.getElementById(id);
+function applyI18n(){document.documentElement.lang=LANG;document.title=t('title');
+ document.querySelectorAll('[data-i18n]').forEach(e=>e.textContent=t(e.dataset.i18n));document.querySelectorAll('[data-i18n-html]').forEach(e=>e.innerHTML=t(e.dataset.i18nHtml))}
+$('lang').value=LANG;applyI18n();
+// mold list: data/index.js (written by scripts/build_viewer_index.py) or the 6 example molds
+try{await loadScript('data/index.js')}catch(e){}
+const INDEX=window.__MOLD_INDEX||Object.keys(I18N.en.names).map(id=>({id,series:'example',label:id}));
+const MOLDS=INDEX.map(m=>m.id);
+function fillMolds(){const cur=$('mold').value;$('mold').innerHTML='';const GROUPS={example:t('grpExample'),PLA:t('grpPLA'),complex:t('grpComplex')};
+for(const g of [...new Set(INDEX.map(m=>m.series))]){const og=document.createElement('optgroup');og.label=GROUPS[g]||g;
+ INDEX.filter(m=>m.series===g).forEach(m=>{const o=document.createElement('option');o.value=m.id;o.textContent=(NAMES[m.id]?NAMES[m.id]+' ('+m.id+')':m.id);o.title=m.label||'';og.appendChild(o)});$('mold').appendChild(og)}
+ if(cur)$('mold').value=cur}
+fillMolds();
+$('lang').onchange=()=>{LANG=$('lang').value;localStorage.setItem('prepreg-lang',LANG);applyI18n();fillMolds();if(D)update()};
+let D=null,S=null;const cache={};
+// --- 3D
+const c3=$('view3d');const R=new THREE.WebGLRenderer({canvas:c3,antialias:true});R.setClearColor(0xfafafa);
+const scene=new THREE.Scene();const cam=new THREE.PerspectiveCamera(40,1,1,5000);cam.position.set(520,-760,700);cam.up.set(0,0,1);
+const ctl=new OrbitControls(cam,c3);ctl.target.set(0,0,-40);
+scene.add(new THREE.HemisphereLight(0xffffff,0x666666,1.6));const dl=new THREE.DirectionalLight(0xffffff,1.2);dl.position.set(200,-300,600);scene.add(dl);
+let mesh3=null,lines3=new THREE.Group();scene.add(lines3);
+function resize(){for(const c of [c3,$('view2d')]){const r=c.parentElement.getBoundingClientRect();c.width=r.width*devicePixelRatio;c.height=r.height*devicePixelRatio;c.style.width=r.width+'px';c.style.height=r.height+'px'}
+ R.setSize(c3.width/devicePixelRatio,c3.height/devicePixelRatio,false);R.setPixelRatio(devicePixelRatio);cam.aspect=c3.width/c3.height;cam.updateProjectionMatrix();draw2d()}
+window.addEventListener('resize',resize);
+(function loop(){requestAnimationFrame(loop);ctl.update();R.render(scene,cam)})();
+function col(s1,s2){ // dominant signed strain
+ const v=Math.abs(s1)>=Math.abs(s2)?s1:s2;const t=Math.max(-1,Math.min(1,v/0.3));
+ const a=[0.97,0.97,0.97],r=[0.70,0.09,0.17],b=[0.13,0.40,0.67];const e=t>0?r:b,k=Math.abs(t);
+ return [a[0]+(e[0]-a[0])*k,a[1]+(e[1]-a[1])*k,a[2]+(e[2]-a[2])*k]}
+function abss(i){return Math.max(Math.abs(S.s1[i]),Math.abs(S.s2[i]))}
+function build3d(){
+ if(mesh3){scene.remove(mesh3);mesh3.geometry.dispose()}
+ const F=D.faces,V=D.vertices,pos=new Float32Array(F.length*9),cl=new Float32Array(F.length*9);
+ const thr=+$('thr').value/100;
+ F.forEach((f,i)=>{let c=col(S.s1[i],S.s2[i]);if(abss(i)>thr)c=c.map(x=>x*0.8);for(let k=0;k<3;k++){pos.set(V[f[k]],i*9+k*3);cl.set(c,i*9+k*3)}});
+ const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos,3));g.setAttribute('color',new THREE.BufferAttribute(cl,3));g.computeVertexNormals();
+ mesh3=new THREE.Mesh(g,new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide,flatShading:true}));scene.add(mesh3);
+ lines3.clear();
+ const fp=[];S.folds.forEach(([a,b])=>{fp.push(...D.vertices[S.origin[a]],...D.vertices[S.origin[b]])});
+ const fg=new THREE.BufferGeometry();fg.setAttribute('position',new THREE.Float32BufferAttribute(fp,3));lines3.add(new THREE.LineSegments(fg,new THREE.LineBasicMaterial({color:0xe6b800})));
+ S.cuts.forEach(c=>{const g=new THREE.BufferGeometry().setFromPoints(c.path3d.map(p=>new THREE.Vector3(p[0],p[1],p[2]+0.8)));lines3.add(new THREE.Line(g,new THREE.LineBasicMaterial({color:c.kind=='dart'?0xd62728:0x8e44ad,linewidth:3})));
+  const sp=new THREE.Mesh(new THREE.SphereGeometry(4),new THREE.MeshBasicMaterial({color:0xd62728}));sp.position.set(...c.path3d[0]);lines3.add(sp)});
+}
+// --- 2D
+function bounds(){let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;S.uv.forEach(([x,y])=>{x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y)});return[x0,y0,x1,y1]}
+function draw2d(){
+ const c=$('view2d'),g=c.getContext('2d');g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,c.width,c.height);if(!S)return;
+ let[x0,y0,x1,y1]=bounds();{const sw=+$('sheetW').value,sh=+$('sheetH').value,mx=(x0+x1)/2,my=(y0+y1)/2;x0=Math.min(x0,mx-sw/2);x1=Math.max(x1,mx+sw/2);y0=Math.min(y0,my-sh/2);y1=Math.max(y1,my+sh/2)}const pad=40*devicePixelRatio;const sc=Math.min((c.width-2*pad)/(x1-x0),(c.height-2*pad-20)/(y1-y0));
+ const ox=(c.width-(x1-x0)*sc)/2,oy=(c.height-(y1-y0)*sc)/2+10;const P=([x,y])=>[ox+(x-x0)*sc,c.height-(oy+(y-y0)*sc)];
+ const thr=+$('thr').value/100;
+ S.faces.forEach((f,i)=>{const cc=col(S.s1[i],S.s2[i]);g.fillStyle=`rgb(${cc.map(v=>v*255|0)})`;g.beginPath();f.forEach((k,j)=>{const p=P(S.uv[k]);j?g.lineTo(...p):g.moveTo(...p)});g.closePath();g.fill();g.strokeStyle=g.fillStyle;g.lineWidth=0.6;g.stroke();
+  if(abss(i)>thr){g.fillStyle='rgba(0,0,0,0.18)';g.fill()}});
+ // boundary
+ const cnt=new Map();S.faces.forEach(f=>{for(let k=0;k<3;k++){const a=f[k],b=f[(k+1)%3];const key=a<b?a+'_'+b:b+'_'+a;cnt.set(key,(cnt.get(key)||0)+1)}});
+ g.strokeStyle='#111';g.lineWidth=1.6*devicePixelRatio;g.beginPath();for(const[k,n]of cnt){if(n==1){const[a,b]=k.split('_').map(Number);g.moveTo(...P(S.uv[a]));g.lineTo(...P(S.uv[b]))}}g.stroke();
+ if($('fiber').checked){g.save();g.beginPath();S.faces.forEach(f=>{f.forEach((k,j)=>{const p=P(S.uv[k]);j?g.lineTo(...p):g.moveTo(...p)});g.closePath()});g.clip();
+  g.strokeStyle='rgba(60,60,60,0.25)';g.lineWidth=1;g.beginPath();for(let x=Math.floor(x0/25)*25;x<=x1;x+=25){g.moveTo(...P([x,y0]));g.lineTo(...P([x,y1]))}for(let y=Math.floor(y0/25)*25;y<=y1;y+=25){g.moveTo(...P([x0,y]));g.lineTo(...P([x1,y]))}g.stroke();g.restore()}
+ g.strokeStyle='#e6b800';g.setLineDash([6,4]);g.lineWidth=1.5*devicePixelRatio;g.beginPath();S.folds.forEach(([a,b])=>{g.moveTo(...P(S.uv[a]));g.lineTo(...P(S.uv[b]))});g.stroke();g.setLineDash([]);
+ S.cuts.forEach(cu=>{g.strokeStyle=cu.kind=='dart'?'#d62728':'#8e44ad';g.lineWidth=2.5*devicePixelRatio;for(const side of [cu.side_a,cu.side_b]){g.beginPath();side.forEach((p,j)=>j?g.lineTo(...P(p)):g.moveTo(...P(p)));g.stroke()}
+  if(cu.kind=='dart'){g.fillStyle='rgba(214,39,40,0.15)';g.beginPath();cu.side_a.forEach((p,j)=>j?g.lineTo(...P(p)):g.moveTo(...P(p)));[...cu.side_b].reverse().forEach(p=>g.lineTo(...P(p)));g.fill()}
+  g.fillStyle='#000';g.font=`${12*devicePixelRatio}px sans-serif`;g.fillText('C'+cu.index,...P(cu.side_a[cu.side_a.length-1]))});
+ // scale bar
+ g.strokeStyle='#000';g.lineWidth=2;g.beginPath();g.moveTo(c.width-pad-100*sc,c.height-pad);g.lineTo(c.width-pad,c.height-pad);g.stroke();g.fillStyle='#000';g.font=`${11*devicePixelRatio}px sans-serif`;g.fillText("100 mm",c.width-pad-100*sc,c.height-pad-6);
+ // sheet rectangle (user-set size), centred on the pattern: does the cut pattern fit one sheet?
+ const sw=+$('sheetW').value,sh=+$('sheetH').value,mx=(x0+x1)/2,my=(y0+y1)/2;
+ const fits=(x1-x0)<=sw&&(y1-y0)<=sh;g.strokeStyle=fits?'#2e7d32':'#c62828';g.setLineDash([10,6]);g.lineWidth=1.5*devicePixelRatio;
+ const a=P([mx-sw/2,my-sh/2]),b=P([mx+sw/2,my+sh/2]);g.strokeRect(a[0],b[1],b[0]-a[0],a[1]-b[1]);g.setLineDash([]);
+ g.fillText(t('outline',{w:(x1-x0).toFixed(0),h:(y1-y0).toFixed(0),sw,sh,fit:fits?t('fits'):t('tooSmall')}),pad,c.height-pad);
+}
+function info(){
+ const thr=+$('thr').value/100;let rec=D.states.findIndex(s=>s.stats.p95_abs_strain<=thr);
+ const st=S.stats;
+ const P_=D.parameters||{},R_=P_.layup_region_mm;
+ // data-quality flag: many flipped faces or absurd strain in the uncut state = failed flattening
+ const s0=D.states[0].stats,bad=s0.flipped_faces>0.005*D.states[0].faces.length||s0.max_abs_strain>5;
+ $('stats').innerHTML=(bad?`<div style="background:#fdecea;color:#b71c1c;padding:6px;border-radius:4px;margin-bottom:4px;font-weight:600">${t('bad',{f:s0.flipped_faces,m:s0.max_abs_strain.toFixed(0)})}</div>`:'')+`<b>${NAMES[D.mold]||D.mold}</b>${D.meta&&D.meta.label?' · '+D.meta.label:''} · ${t('moldLine',{size:D.block_size_mm.map(x=>x.toFixed(0)).join('×'),d:D.pocket_depth_mm.toFixed(0)})}<br>
+ ${t('region',{r:R_?t('regionRect',{w:R_[0],h:R_[1],x:R_[2],y:R_[3]}):t('regionAll')})}${P_.close_radius_mm?t('bridged',{w:2*P_.close_radius_mm}):''} <span class="badge" style="background:#7f8c8d">${t('regionBadge')}</span><br>
+ ${t('area',{a:(st.surface_area_mm2/1e4).toFixed(1),e:D.edge_length_mm})}<br>
+ <table><tr><th>${t('metric',{n:S.n_cuts})}</th><th>${t('value')}</th></tr>
+ <tr><td>${t('maxS')}</td><td>${(st.max_abs_strain*100).toFixed(1)}%</td></tr>
+ <tr><td>${t('p95')}</td><td>${(st.p95_abs_strain*100).toFixed(1)}%</td></tr>
+ <tr><td>${t('meanS')}</td><td>${(st.area_weighted_mean_abs_strain*100).toFixed(2)}%</td></tr>
+ <tr><td>${t('excess')}</td><td>${(st.max_excess*100).toFixed(1)}%</td></tr>
+ <tr><td>${t('stretch')}</td><td>${(st.max_stretch_needed*100).toFixed(1)}%</td></tr>
+ <tr><td>${t('angleD')}</td><td>${st.max_angle_distortion_deg.toFixed(1)}°</td></tr>
+ <tr><td>${t('flipped')}</td><td>${st.flipped_faces}</td></tr></table>
+ ${t('rec',{thr:(thr*100).toFixed(0),v:rec<0?t('recNo',{n:D.states.length-1}):rec})}`;
+ let h=`${t('cutList')}<table><tr><th>#</th><th>${t('cType')}</th><th>${t('cLen')}</th><th>${t('cOpen')}</th><th>${t('cWedge')}</th><th>${t('cStart')}</th><th>${t('cEnd')}</th><th>${t('cTip')}</th></tr>`;
+ S.cuts.forEach(c=>{const a=c.path3d[0],b=c.path3d[c.path3d.length-1];h+=`<tr><td>C${c.index}</td><td class="${c.kind}">${c.kind=='dart'?t('dart'):t('slit')}</td><td>${c.length_mm.toFixed(0)} mm</td><td>${c.max_opening_mm.toFixed(1)} mm</td><td>${(c.wedge_area_mm2/100).toFixed(0)} cm²</td><td>${a.map(x=>x.toFixed(0)).join(', ')}</td><td>${b.map(x=>x.toFixed(0)).join(', ')}</td><td>${(c.tip_strain_before*100).toFixed(1)}%</td></tr>`});
+ $('cuts').innerHTML=h+'</table>'+(S.cuts.length?'':`<i>${t('noCuts')}</i>`);
+}
+function gnnState(){const G=window.__GNN&&window.__GNN[D.mold];if(!G)return null;const b=D.states[0],p=G.pred;
+ return Object.assign({},b,{s1:p,s2:p.map(()=>0),cuts:[],stats:Object.assign({},b.stats,{max_abs_strain:G.pred_stats.max_abs,p95_abs_strain:G.pred_stats.p95_abs,area_weighted_mean_abs_strain:G.pred_stats.mean_abs,max_excess:Math.max(0,...p),max_stretch_needed:Math.max(0,...p.map(x=>-x)),max_angle_distortion_deg:NaN,flipped_faces:'-'})})}
+function update(){const gm=$('method').value==='gnn';$('ncut').disabled=gm;S=gm?gnnState():null;if(gm&&!S){$('method').value='arap';update();$('stats').innerHTML+=`<div style="margin-top:6px;color:#a05a00">${t('gnnNone')}</div>`;return}if(gm)$('ncut').value=0;S=S||D.states[+$('ncut').value];$('ncutv').textContent=S.n_cuts;$('thrv').textContent=$('thr').value+'%';build3d();draw2d();info();if(gm){const G=window.__GNN[D.mold];$('stats').innerHTML+=`<div style="margin-top:6px;padding:6px;background:#fff3e0;border-radius:4px;font-size:12px">${t('gnn',{train:G.train_molds.join(', '),mae:(G.mae*100).toFixed(2),corr:G.corr.toFixed(2),a:(G.arap_stats.p95_abs*100).toFixed(1),g:(G.pred_stats.p95_abs*100).toFixed(1)})}</div>`}}
+async function load(m){$('mold').value=m;$('stats').innerHTML=t('loading');
+ try{if(!(window.__MOLDS&&window.__MOLDS[m]))await loadScript('data/'+m+'.js');}catch(e){$('stats').innerHTML='<b style="color:#c0392b">'+e.message+'</b>';return}
+ try{if(!(window.__GNN&&window.__GNN[m]))await loadScript('data/'+m+'_gnn.js');}catch(e){/* GNN demo data optional */}
+ D=cache[m]||(cache[m]=window.__MOLDS[m]);{const L=Math.max(...D.block_size_mm.slice(0,2));cam.position.set(1.04*L,-1.52*L,1.4*L);ctl.target.set(0,0,-0.4*D.pocket_depth_mm);ctl.update();if(!$('sheetW').dataset.touched){$('sheetW').value=Math.round(L/5)*5;$('sheetH').value=Math.round(L/5)*5}}$('ncut').max=D.states.length-1;
+ const thr=+$('thr').value/100;const rec=D.states.findIndex(s=>s.stats.p95_abs_strain<=thr);$('ncut').value=rec<0?D.states.length-1:rec;update()}
+$('mold').onchange=e=>load(e.target.value);$('ncut').oninput=update;$('method').onchange=update;$('thr').oninput=update;$('fiber').onchange=draw2d;for(const id of ['sheetW','sheetH'])$(id).oninput=()=>{$(id).dataset.touched=1;draw2d()};
+$('svg').onclick=()=>{const[x0,y0,x1,y1]=bounds();const W=x1-x0,H=y1-y0;const T=([x,y])=>`${(x-x0).toFixed(2)},${(y1-y).toFixed(2)}`;
+ const cnt=new Map();S.faces.forEach(f=>{for(let k=0;k<3;k++){const a=f[k],b=f[(k+1)%3];const key=a<b?a+'_'+b:b+'_'+a;cnt.set(key,(cnt.get(key)||0)+1)}});
+ let s=`<svg xmlns="http://www.w3.org/2000/svg" width="${W}mm" height="${H}mm" viewBox="0 0 ${W} ${H}"><g id="outline" stroke="black" stroke-width="0.3" fill="none">`;
+ for(const[k,n]of cnt)if(n==1){const[a,b]=k.split('_').map(Number);s+=`<line x1="${T(S.uv[a]).split(',')[0]}" y1="${T(S.uv[a]).split(',')[1]}" x2="${T(S.uv[b]).split(',')[0]}" y2="${T(S.uv[b]).split(',')[1]}"/>`}
+ s+=`</g><g id="cuts" stroke="red" stroke-width="0.4" fill="none">`;S.cuts.forEach(c=>{for(const sd of [c.side_a,c.side_b])s+=`<polyline points="${sd.map(T).join(' ')}"/>`});
+ s+=`</g><g id="folds" stroke="orange" stroke-width="0.3" stroke-dasharray="3,2">`;S.folds.forEach(([a,b])=>{s+=`<polyline points="${T(S.uv[a])} ${T(S.uv[b])}"/>`});s+='</g></svg>';
+ const u=URL.createObjectURL(new Blob([s],{type:'image/svg+xml'}));const l=document.createElement('a');l.href=u;l.download=`${D.mold}_cuts${S.n_cuts}.svg`;l.click()};
+resize();load(MOLDS.includes(location.hash.slice(1))?location.hash.slice(1):MOLDS[0]);
+</script></body></html>
