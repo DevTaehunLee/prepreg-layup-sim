@@ -66,8 +66,10 @@ const bendD = () => Math.pow(10, +$('bendR').value);
 const sheetParams = () => ({ sizeU: +$('sizeU').value, sizeV: +$('sizeV').value, spacing: +$('spacing').value,
   angleDeg: +$('angle').value, cx: +$('cx').value, cy: +$('cy').value });
 // sheet = rectangle from the inputs, or the flat pattern of simulator 2 (shape, darts, slits)
+let embed = null;   // pattern mesh embedded in the grid (pattern mode): drawn instead of the grid cells
 function currentSheet() {
   const usePat = $('shape').value === 'pattern' && pattern;
+  embed = null;
   for (const id of ['sizeU', 'sizeV', 'cx', 'cy', 'angle']) $(id).disabled = !!usePat;
   $('patK').disabled = !usePat;
   if (!usePat) { $('patinfo').textContent = pattern ? '' : t('patNone'); return sheetParams(); }
@@ -75,6 +77,7 @@ function currentSheet() {
   const st = pattern.states[+$('patK').value];
   $('patinfo').textContent = t('patInfo', { w: sh.info.width.toFixed(0), h: sh.info.height.toFixed(0), n: sh.info.nCuts,
     d: sh.info.darts, s: sh.info.slits, p95: (100 * st.stats.p95_abs_strain).toFixed(1) });
+  embed = sh.embed;
   return { ...sh, spacing: +$('spacing').value };
 }
 let startPt = null;
@@ -91,14 +94,16 @@ function buildSheet() {
   solver = new DrapeSolver(sdf, params());
   const { nu, nv, N } = solver;
   const idx = [];
-  for (let j = 0; j < nv - 1; j++) for (let i = 0; i < nu - 1; i++) {
+  if (embed) { solver.embedW = solver.embedWeights(embed); for (let q = 0; q < 3 * embed.faces.length; q++) idx.push(q); }
+  else for (let j = 0; j < nv - 1; j++) for (let i = 0; i < nu - 1; i++) {
     const c = j * (nu - 1) + i;
     if ((solver.cellMask && !solver.cellMask[c]) || solver.cutCell[c]) continue;   // outside the pattern / on a cut
     const a = j * nu + i; idx.push(a, a + 1, a + nu + 1, a, a + nu + 1, a + nu);
   }
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3 * N), 3));
-  g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(3 * N), 3));
+  const nV = embed ? 3 * embed.faces.length : N;
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3 * nV), 3));
+  g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(3 * nV), 3));
   g.setIndex(idx);
   sheetMesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.1 }));
   scene.add(sheetMesh);
@@ -128,22 +133,33 @@ const COLOR = {
   strain: { title: () => t('legStrain'), min: 0, max: () => 2, f: m => i => 100 * Math.abs(m.strain[i]) },
 };
 let frameCount = 0;
+// embedded vertex q: bilinear weights of the 4 nodes of its grid cell
+// (one vertex per face corner, so the two sides of a cut can separate)
+function embedEach(fn) {
+  const { nodes, w } = solver.embedW, nd = [0, 0, 0, 0], ww = [0, 0, 0, 0];
+  for (let q = 0; q < nodes.length / 4; q++) {
+    for (let r = 0; r < 4; r++) { nd[r] = nodes[4 * q + r]; ww[r] = w[4 * q + r]; }
+    fn(q, nd, ww);
+  }
+}
 function updateSheet(force) {
   const { x, N } = solver;
   const p = sheetMesh.geometry.attributes.position, lp = fiberLines.geometry.attributes.position;
   solver._normals();
   for (let n = 0; n < N; n++) for (let d = 0; d < 3; d++) {
-    p.array[3 * n + d] = x[3 * n + d] + 0.6 * solver.normal[3 * n + d];
+    if (!embed) p.array[3 * n + d] = x[3 * n + d] + 0.6 * solver.normal[3 * n + d];
     lp.array[3 * n + d] = x[3 * n + d] + 1.5 * solver.normal[3 * n + d];
   }
+  if (embed) embedEach((q, nd, w) => { for (let d = 0; d < 3; d++) { let v = 0; for (let r = 0; r < 4; r++) v += w[r] * (x[3 * nd[r] + d] + 0.6 * solver.normal[3 * nd[r] + d]); p.array[3 * q + d] = v; } });
   p.needsUpdate = true; lp.needsUpdate = true;
   sheetMesh.geometry.computeVertexNormals();
   if (!force && frameCount % 6) return;
   const m = solver.metrics(), mode = $('color').value, c = sheetMesh.geometry.attributes.color;
-  if (mode === 'none') { for (let n = 0; n < N; n++) c.array.set([0.12, 0.12, 0.13], 3 * n); $('legend').style.display = 'none'; }
+  if (mode === 'none') { c.array.fill(0); for (let n = 0; n < c.count; n++) c.array.set([0.12, 0.12, 0.13], 3 * n); $('legend').style.display = 'none'; }
   else {
     const cm = COLOR[mode], val = cm.f(m), mx = cm.max();
-    for (let n = 0; n < N; n++) { const col = colormap(val(n) / mx); c.array.set([col.r, col.g, col.b], 3 * n); }
+    if (embed) embedEach((q, nd, w) => { let v = 0; for (let r = 0; r < 4; r++) v += w[r] * val(nd[r]); const col = colormap(v / mx); c.array.set([col.r, col.g, col.b], 3 * q); });
+    else for (let n = 0; n < N; n++) { const col = colormap(val(n) / mx); c.array.set([col.r, col.g, col.b], 3 * n); }
     $('legend').style.display = ''; $('legtitle').textContent = cm.title(); $('lmin').textContent = cm.min; $('lmax').textContent = mx + (mode === 'shear' ? t('lockTag') : '+');
   }
   c.needsUpdate = true;
@@ -152,11 +168,16 @@ function updateSheet(force) {
   let over = 0, gapN = 0;
   for (let n = 0; n < N; n++) {
     const X = x[3 * n], Y = x[3 * n + 1];
+    if (!solver.active[n]) continue;   // outside the cut pattern
     if (X > lo[0] && X < hi[0] && Y > lo[1] && Y < hi[1]) { over++; if (m.gap[n] > 1.5) gapN++; }
   }
   const edgeMid = (n) => Math.hypot(x[3 * n] - solver.x0[3 * n], x[3 * n + 1] - solver.x0[3 * n + 1]);
   const { nu, nv } = solver;
-  const drawIn = Math.max(edgeMid(Math.floor(nv / 2) * nu), edgeMid(Math.floor(nv / 2) * nu + nu - 1), edgeMid(Math.floor(nu / 2)), edgeMid((nv - 1) * nu + Math.floor(nu / 2)));
+  let drawIn = Math.max(edgeMid(Math.floor(nv / 2) * nu), edgeMid(Math.floor(nv / 2) * nu + nu - 1), edgeMid(Math.floor(nu / 2)), edgeMid((nv - 1) * nu + Math.floor(nu / 2)));
+  if (solver.cellMask) {   // cut pattern: largest in-plane movement of any node on the pattern outline
+    drawIn = 0; const act = (i, j) => i >= 0 && j >= 0 && i < nu && j < nv && solver.active[j * nu + i];
+    for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) if (act(i, j) && !(act(i - 1, j) && act(i + 1, j) && act(i, j - 1) && act(i, j + 1))) drawIn = Math.max(drawIn, edgeMid(j * nu + i));
+  }
   $('stats').innerHTML = t('stats', { t: solver.t.toFixed(1), n: N, shear: m.maxShear.toFixed(1), lock: $('lock').value,
     locked: (100 * m.lockedFraction).toFixed(1), gap: (100 * gapN / Math.max(over, 1)).toFixed(1), drawIn: drawIn.toFixed(0), strain: (100 * m.maxStrain).toFixed(2) });
   lastMetrics = m;

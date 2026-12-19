@@ -61,7 +61,8 @@ export function sampleSDF(s, x, y, z, out) {
 }
 
 export const DEFAULTS = {
-  sheet: { sizeU: 500, sizeV: 500, spacing: 5, angleDeg: 0, cx: 0, cy: 0, lift: 2 },
+  // cellMask / cutSegments: optional cut-pattern shape (null = full rectangle); listed here so merge() keeps them
+  sheet: { sizeU: 500, sizeV: 500, spacing: 5, angleDeg: 0, cx: 0, cy: 0, lift: 2, cellMask: null, cutSegments: null },
   material: {
     arealMass_gsm: 645,       // prepreg areal mass (fibre + resin), g/m^2
     plyThickness: 0.045,      // mm, partner data 2026-12-18 (areal mass above is still the old 0.4 mm reference: hypothesis)
@@ -140,6 +141,7 @@ export class DrapeSolver {
       }
       return false;
     };
+    this._cross = cross;
     const U = (n) => this.uv[2 * n], V = (n) => this.uv[2 * n + 1];
     const cellOn = (i, j) => i >= 0 && j >= 0 && i < nu - 1 && j < nv - 1 && (!this.cellMask || this.cellMask[j * (nu - 1) + i]);
     const edgeOK = (a, b, c1, c2) => (c1 || c2) && !(segs.length && cross(U(a), V(a), U(b), V(b)));
@@ -171,6 +173,12 @@ export class DrapeSolver {
       }
       if (i > 0 && okU(i - 1) && okU(i)) bu.push(n - 1, n, n + 1);
       if (j > 0 && okV(j - 1) && okV(j)) bv.push(n - nu, n, n + nu);
+    }
+    // a cut that ends inside a cell (dart tip) may cross an edge but no diagonal: also a cut cell
+    if (segs.length) for (let j = 0; j < nv - 1; j++) for (let i = 0; i < nu - 1; i++) {
+      const n = j * nu + i;
+      if (cellOn(i, j) && (cross(U(n), V(n), U(n + 1), V(n + 1)) || cross(U(n), V(n), U(n + nu), V(n + nu)) ||
+          cross(U(n + 1), V(n + 1), U(n + nu + 1), V(n + nu + 1)) || cross(U(n + nu), V(n + nu), U(n + nu + 1), V(n + nu + 1)))) this.cutCell[j * (nu - 1) + i] = 1;
     }
     this.eu = Int32Array.from(eu); this.ev = Int32Array.from(ev); this.dg = Int32Array.from(dg);
     this.bu = Int32Array.from(bu); this.bv = Int32Array.from(bv);
@@ -370,7 +378,7 @@ export class DrapeSolver {
         // a cell whose corners are all farther than its half-diagonal (+ margin) cannot touch the mold
         const dm = Math.min(this._dist[n0], this._dist[n0 + 1], this._dist[n0 + nu], this._dist[n0 + nu + 1]);
         if (dm > reach) continue;
-        if (this.cellMask && !this.cellMask[j * (nu - 1) + i]) continue;
+        if ((this.cellMask && !this.cellMask[j * (nu - 1) + i]) || this.cutCell[j * (nu - 1) + i]) continue;   // cut cell: corners on both sides of a cut
         for (let t = 0; t < S.length; t += 4) {
           const W = [S[t], S[t + 1], S[t + 2], S[t + 3]];
           let px = 0, py = 0, pz = 0;
@@ -397,7 +405,7 @@ export class DrapeSolver {
     const { nu, nv, x, sdf } = this, off = this.thick / 2, s = this._tmp;
     let worst = 0;
     for (let j = 0; j < nv - 1; j++) for (let i = 0; i < nu - 1; i++) {
-      if (this.cellMask && !this.cellMask[j * (nu - 1) + i]) continue;
+      if ((this.cellMask && !this.cellMask[j * (nu - 1) + i]) || this.cutCell[j * (nu - 1) + i]) continue;
       const a = 3 * (j * nu + i), b = a + 3, c = a + 3 * nu, d = c + 3;
       for (let p = 0; p <= res; p++) for (let q = 0; q <= res; q++) {
         const u = p / res, v = q / res, wa = (1 - u) * (1 - v), wb = u * (1 - v), wc = (1 - u) * v, wd = u * v;
@@ -409,6 +417,29 @@ export class DrapeSolver {
     return worst;
   }
 
+  // Drawing a cut pattern mesh embedded in the grid (from sheetFromPattern().embed): per face corner,
+  // 4 grid nodes + bilinear weights. In a cell crossed by a cut, nodes on the other side of the cut
+  // (seen from the face centroid) get weight 0, so the two sides of a dart/slit move apart.
+  embedWeights(embed) {
+    const { nu, h, uv } = this, F = embed.faces, nodes = new Int32Array(12 * F.length), w = new Float32Array(12 * F.length);
+    const P = (q) => { const c = embed.cell[q], i = c % (nu - 1), a = (c - i) / (nu - 1) * nu + i; return [uv[2 * a] + embed.st[2 * q] * h, uv[2 * a + 1] + embed.st[2 * q + 1] * h, a, c]; };
+    for (let f = 0; f < F.length; f++) {
+      const p = F[f].map(P), gx = (p[0][0] + p[1][0] + p[2][0]) / 3, gy = (p[0][1] + p[1][1] + p[2][1]) / 3;
+      for (let k = 0; k < 3; k++) {
+        const [, , a, c] = p[k], q = F[f][k], s = embed.st[2 * q], t = embed.st[2 * q + 1], o = 12 * f + 4 * k;
+        const nd = [a, a + 1, a + nu, a + nu + 1], ww = [(1 - s) * (1 - t), s * (1 - t), (1 - s) * t, s * t];
+        if (this.cutCell[c]) {
+          let sum = 0;
+          for (let r = 0; r < 4; r++) { if (this._cross(gx, gy, uv[2 * nd[r]], uv[2 * nd[r] + 1])) ww[r] = 0; sum += ww[r]; }
+          if (sum > 1e-6) for (let r = 0; r < 4; r++) ww[r] /= sum;
+          else { ww[0] = (1 - s) * (1 - t); ww[1] = s * (1 - t); ww[2] = (1 - s) * t; ww[3] = s * t; }
+        }
+        for (let r = 0; r < 4; r++) { nodes[o + r] = nd[r]; w[o + r] = ww[r]; }
+      }
+    }
+    return { nodes, w };
+  }
+
   // ---------------------------------------------------------------- results
   // Per node: shear angle (deg), gap to mold (mm), max fibre strain, contact flag.
   metrics() {
@@ -418,7 +449,7 @@ export class DrapeSolver {
     let lockedArea = 0, totalArea = 0, maxShear = 0;
     const lockTol = 1.0;
     for (let j = 0; j < nv - 1; j++) for (let i = 0; i < nu - 1; i++) {
-      if (this.cellMask && !this.cellMask[j * (nu - 1) + i]) continue;
+      if ((this.cellMask && !this.cellMask[j * (nu - 1) + i]) || this.cutCell[j * (nu - 1) + i]) continue;
       const a = j * nu + i, b = a + 1, c = a + nu, d = c + 1;
       const ux = x[3 * b] - x[3 * a] + x[3 * d] - x[3 * c], uy = x[3 * b + 1] - x[3 * a + 1] + x[3 * d + 1] - x[3 * c + 1], uz = x[3 * b + 2] - x[3 * a + 2] + x[3 * d + 2] - x[3 * c + 2];
       const vx = x[3 * c] - x[3 * a] + x[3 * d] - x[3 * b], vy = x[3 * c + 1] - x[3 * a + 1] + x[3 * d + 1] - x[3 * b + 1], vz = x[3 * c + 2] - x[3 * a + 2] + x[3 * d + 2] - x[3 * b + 2];
@@ -579,12 +610,22 @@ export function sheetFromPattern(pattern, k, spacing) {
       if (l1 >= -1e-9 && l2 >= -1e-9 && 1 - l1 - l2 >= -1e-9) mask[j * (nu - 1) + i] = 1;
     }
   }
+  // embedding of the pattern mesh in the grid (for drawing the exact outline, darts and holes):
+  // each pattern vertex -> cell (i, j) + bilinear coords (s, t); its cell is made active
+  const fu = (a) => (a - mu + sizeU / 2) / h, fv = (b) => (b - mv + sizeV / 2) / h;   // node coords
+  const ecell = new Int32Array(uv.length), est = new Float32Array(2 * uv.length);
+  for (let q = 0; q < uv.length; q++) {
+    const a = fu(uv[q][0]), b = fv(uv[q][1]);
+    const i = Math.min(nu - 2, Math.max(0, Math.floor(a))), j = Math.min(nv - 2, Math.max(0, Math.floor(b)));
+    ecell[q] = j * (nu - 1) + i; est[2 * q] = a - i; est[2 * q + 1] = b - j; mask[ecell[q]] = 1;
+  }
   // cut lines (both sides of every dart / slit), in sheet material coords
   const segs = [];
   for (const c of st.cuts || []) for (const side of [c.side_a, c.side_b]) for (let q = 0; q + 1 < side.length; q++)
     segs.push(side[q][0] - mu, side[q][1] - mv, side[q + 1][0] - mu, side[q + 1][1] - mv);
   const cx = ca * mu - sa * mv + tx, cy = sa * mu + ca * mv + ty;
   return { sizeU, sizeV, cx, cy, angleDeg: th / DEG, cellMask: mask, cutSegments: segs,
+    embed: { faces: st.faces, cell: ecell, st: est },
     info: { width: u1 - u0, height: v1 - v0, nCuts: st.n_cuts, darts: (st.cuts || []).filter(c => c.kind === 'dart').length,
       slits: (st.cuts || []).filter(c => c.kind !== 'dart').length, cells: mask.reduce((a, b) => a + b, 0) } };
 }
