@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Prepreg Layup Simulators</title>
+<style>
+body{margin:0;font-family:-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;background:#f4f4f2;color:#222}
+main{max-width:860px;margin:40px auto;padding:0 20px}
+h1{font-size:24px;margin:0 0 6px}.sub{color:#555;margin:0 0 24px}
+.cards{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+a.card{display:block;background:#fff;border-radius:8px;padding:18px;text-decoration:none;color:inherit;border:1px solid #ddd}
+a.card:hover{border-color:#1d2733}.card h2{font-size:17px;margin:0 0 8px}.card p{margin:0;font-size:14px;color:#444;line-height:1.5}
+.note{margin-top:24px;font-size:13px;color:#7a4b00;background:#fff3e0;border-radius:6px;padding:10px 12px;line-height:1.5}
+.top{display:flex;justify-content:flex-end;font-size:13px;gap:6px;align-items:center}
+.langbox{display:flex;align-items:center;gap:6px;font-size:12px}.langlbl{color:#d35400;font-weight:700}.langsel{color:#d35400;font-weight:700;border:1.5px solid #d35400;border-radius:4px;background:#fff7f0}
+@media(max-width:640px){.cards{grid-template-columns:1fr}}
+</style></head><body><main>
+<div class="top langbox"><span class="langlbl">🌐 언어 / Language</span><select id="lang" class="langsel"><option value="ko">한국어 (Korean)</option><option value="en">English (영어)</option></select></div>
+<h1 data-i18n="title"></h1><p class="sub" data-i18n="sub"></p>
+<div class="cards">
+ <a class="card" href="drape/"><h2 data-i18n="d1"></h2><p data-i18n="d1p"></p></a>
+ <a class="card" href="flatpattern/"><h2 data-i18n="d2"></h2><p data-i18n="d2p"></p></a>
+</div>
+<p class="note" data-i18n="note"></p>
+<p class="sub" style="font-size:12px;margin-top:16px" data-i18n="molds"></p>
+</main>
+<script>
+const I={en:{lang:'Language',title:'Prepreg Layup Simulators',sub:'Carbon-fiber prepreg hand layup on 3D molds: two browser-based simulators.',
+ d1:'① Draping simulator',d1p:'Press one prepreg sheet onto a mold, deepest point first, and see where shear locking (wrinkle risk), gaps and edge draw-in appear. Runs in your browser.',
+ d2:'② Flat pattern · cut lines',d2p:'Flatten the layup surface into a 2D cutting pattern, see where it must stretch or wrinkle, and where darts and slits reduce the distortion.',
+ note:'Research demo. Material properties are literature reference values or hypotheses, and cut rules are hypotheses. Results have not been compared with real layup results yet: use them for qualitative comparison between molds only.',
+ molds:'Molds: 6 example pocket molds + {n} real experiment molds (PLA and complex Ti/STS series).'},
+ ko:{lang:'언어',title:'프리프레그 적층 시뮬레이터',sub:'3D 몰드 위 탄소섬유 프리프레그 손 적층: 브라우저에서 실행되는 시뮬레이터 2종.',
+ d1:'① 드레이핑 시뮬레이터',d1p:'프리프레그 시트 한 장을 가장 깊은 곳부터 몰드에 눌러 붙이며 전단 잠금(주름 위험), 틈, 가장자리 끌려들어감이 어디에 생기는지 봅니다. 브라우저에서 계산합니다.',
+ d2:'② 전개도 · 절개선 예측',d2p:'적층면을 2D 재단 패턴으로 펼쳐 어디를 늘리거나 주름이 생기는지, 다트와 슬릿을 어디에 넣으면 왜곡이 줄어드는지 봅니다.',
+ note:'연구용 데모입니다. 소재 물성은 문헌 참고값 또는 가설이고 절개 규칙도 가설입니다. 실제 적층 결과와는 아직 비교하지 않았으므로 몰드 간 정성 비교용으로만 사용하세요.',
+ molds:'몰드: 예시 포켓 몰드 6개 + 실제 실험 몰드 {n}개 (PLA, complex Ti/STS 시리즈).'}};
+const q=new URLSearchParams(location.search).get('lang');let L=(q&&I[q])?q:(localStorage.getItem('prepreg-lang')||(navigator.language||'en').slice(0,2));if(!I[L])L='en';
+function apply(){document.documentElement.lang=L;document.title=I[L].title;document.querySelectorAll('[data-i18n]').forEach(e=>e.textContent=I[L][e.dataset.i18n].replace('{n}','132'))}
+const sel=document.getElementById('lang');sel.value=L;sel.onchange=()=>{L=sel.value;localStorage.setItem('prepreg-lang',L);apply()};apply();
+</script></body></html>
